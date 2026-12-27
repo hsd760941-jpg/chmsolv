@@ -1,0 +1,54 @@
+name: Build CHMSOLV.g3a (fx-CG50)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/therainbowphoenix/gint-docker:main
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run C unit tests for all 10 formulas
+        run: |
+          if command -v gcc >/dev/null 2>&1; then
+            gcc -std=c11 -Wall -Wextra -Werror -Wstack-usage=512 -Isrc tests/test_chmsolv.c src/formulas.c src/numfmt.c -lm -o /tmp/test_chmsolv
+            /tmp/test_chmsolv
+          else
+            echo "Host gcc not found in container; skipping native C test binary."
+          fi
+
+      - name: Build CHMSOLV.g3a for fx-CG50
+        run: |
+          rm -rf build-cg
+          fxsdk build-cg
+
+      - name: Report SH-4A stack frame sizes & verify limits
+        run: |
+          echo "=== Top stack frames (bytes) ==="
+          find build-cg -name '*.su' -exec awk '{print $2, $1}' {} + | sort -k1 -nr | head -n 15
+          test -f CHMSOLV.g3a
+          SIZE=$(stat -c%s CHMSOLV.g3a)
+          echo "CHMSOLV.g3a size: ${SIZE} bytes"
+          if [ "${SIZE}" -gt 2097152 ]; then
+            echo "ERROR: CHMSOLV.g3a exceeds 2 MiB safety limit!"
+            exit 1
+          fi
+          if command -v sh-elf-size >/dev/null 2>&1 && [ -f build-cg/chmsolv ]; then
+            sh-elf-size build-cg/chmsolv
+          fi
+          ls -lh CHMSOLV.g3a
+
+      - name: Upload CHMSOLV.g3a artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CHMSOLV-fxCG50
+          path: CHMSOLV.g3a
