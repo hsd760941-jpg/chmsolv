@@ -70,7 +70,7 @@ static double solve_exam(const char *label, int fid, int u,
 int main(void)
 {
     /* 1. Round-trip tests across ALL 10 formulas x ALL unknowns */
-    const double refs[FORMULA_COUNT][MAX_VARS] = {
+    static const double refs[FORMULA_COUNT][MAX_VARS] = {
         { 10.0, 10.0, 90.0, 0.0, 0.0 },                     /* 0: pct = m1/(m1+m2)*100 */
         { 0.1, 0.1, 0.9, 0.0, 0.0 },                        /* 1: X = n1/(n1+n2) */
         { 0.5, 29.22, 58.44, 1.0, 0.0 },                    /* 2: M = (m/MM)/V */
@@ -126,25 +126,25 @@ int main(void)
     /* 3. Division-by-zero & log10(<=0) guards */
     {
         double ans = 0.0;
-        double pct0[MAX_VARS] = { 0.0, 0.0, 0.0, 0.0, 0.0 };
+        static const double pct0[MAX_VARS]    = { 0.0, 0.0, 0.0, 0.0, 0.0 };
         check_err("div0_pct_sum",  formula_solve(0, pct0, 0, &ans), SOLVE_ERR_DIV0);
-        double pct100[MAX_VARS] = { 100.0, 0.0, 10.0, 0.0, 0.0 };
+        static const double pct100[MAX_VARS]  = { 100.0, 0.0, 10.0, 0.0, 0.0 };
         check_err("div0_pct_100",  formula_solve(0, pct100, 1, &ans), SOLVE_ERR_DIV0);
-        double x1[MAX_VARS] = { 1.0, 0.0, 0.5, 0.0, 0.0 };
+        static const double x1[MAX_VARS]      = { 1.0, 0.0, 0.5, 0.0, 0.0 };
         check_err("div0_X_1",      formula_solve(1, x1, 1, &ans), SOLVE_ERR_DIV0);
-        double m_mm0[MAX_VARS] = { 0.0, 10.0, 0.0, 1.0, 0.0 };
+        static const double m_mm0[MAX_VARS]   = { 0.0, 10.0, 0.0, 1.0, 0.0 };
         check_err("div0_M_MM0",    formula_solve(2, m_mm0, 0, &ans), SOLVE_ERR_DIV0);
-        double m_v0[MAX_VARS] = { 0.0, 10.0, 58.44, 0.0, 0.0 };
+        static const double m_v0[MAX_VARS]    = { 0.0, 10.0, 58.44, 0.0, 0.0 };
         check_err("div0_M_V0",     formula_solve(2, m_v0, 0, &ans), SOLVE_ERR_DIV0);
-        double mol_mw0[MAX_VARS] = { 0.0, 4.5, 58.44, 0.0, 0.0 };
+        static const double mol_mw0[MAX_VARS] = { 0.0, 4.5, 58.44, 0.0, 0.0 };
         check_err("div0_mmol_mw0", formula_solve(4, mol_mw0, 0, &ans), SOLVE_ERR_DIV0);
-        double hen_p0[MAX_VARS] = { 0.85, 0.0, 0.0, 1.0, 0.0 };
+        static const double hen_p0[MAX_VARS]  = { 0.85, 0.0, 0.0, 1.0, 0.0 };
         check_err("div0_henry_P1", formula_solve(5, hen_p0, 2, &ans), SOLVE_ERR_DIV0);
-        double ox_nu0[MAX_VARS] = { 0.0, 0.0, 3.0, -2.0, -2.0 };
+        static const double ox_nu0[MAX_VARS]  = { 0.0, 0.0, 3.0, -2.0, -2.0 };
         check_err("div0_ox_nu0",   formula_solve(8, ox_nu0, 0, &ans), SOLVE_ERR_DIV0);
-        double h0[MAX_VARS] = { 0.0, 0.0, 0.0, 0.0, 0.0 };
+        static const double h0[MAX_VARS]      = { 0.0, 0.0, 0.0, 0.0, 0.0 };
         check_err("log_H_zero",    formula_solve(6, h0, 0, &ans), SOLVE_ERR_LOG);
-        double hneg[MAX_VARS] = { 0.0, -1.0e-5, 0.0, 0.0, 0.0 };
+        static const double hneg[MAX_VARS]    = { 0.0, -1.0e-5, 0.0, 0.0, 0.0 };
         check_err("log_H_neg",     formula_solve(6, hneg, 0, &ans), SOLVE_ERR_LOG);
     }
 
