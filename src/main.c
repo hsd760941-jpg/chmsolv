@@ -1,3 +1,4 @@
+#include "calc_launcher.h"
 #include "config.h"
 #include "formulas.h"
 #include "numfmt.h"
@@ -516,6 +517,8 @@ static void menu_draw(int sel)
 
 int main(void)
 {
+    if (!calc_launcher_run()) return 0;
+
     int sel = 0;
 
     for (;;) {

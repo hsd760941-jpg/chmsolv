@@ -13,6 +13,7 @@ set(SOURCES
     src/render.c
     src/numfmt.c
     src/formulas.c
+    src/calc_launcher.c
 )
 
 add_executable(chmsolv ${SOURCES})
