@@ -24,6 +24,27 @@ typedef struct {
     char res_msg[96];
 } solver_t;
 
+#define FID_OXIDATION     8
+#define OX_VAR_OXK        3
+#define ELEM_PRESET_COUNT 7
+
+typedef struct {
+    const char *sym_ltr;
+    const char *ar_desc;
+    const char *disp_val;
+    const char *fill_val;
+} elem_preset_t;
+
+static const elem_preset_t ELEM_PRESETS[ELEM_PRESET_COUNT] = {
+    { "1) O",        "الأكسجين",    "-2", "-2" },
+    { "2) H",        "الهيدروجين",  "+1", "1"  },
+    { "3) F",        "الفلور",      "-1", "-1" },
+    { "4) Na / K",   "قلويات",      "+1", "1"  },
+    { "5) Mg / Ca",  "قلوية أرضية", "+2", "2"  },
+    { "6) Al",       "الألومنيوم",  "+3", "3"  },
+    { "7) O (H2O2)", "فوق الأكسيد", "-1", "-1" },
+};
+
 /* Static BSS state & buffers so every function stays well below 512B stack */
 static solver_t g_solver;
 static char g_hdr_ar[96];
@@ -158,6 +179,92 @@ static void solver_compute(solver_t *s, const formula_t *f)
     s->state = RES_OK;
 }
 
+static int key_to_elem_idx(int key)
+{
+    switch (key) {
+    case KEY_1: return 0;
+    case KEY_2: return 1;
+    case KEY_3: return 2;
+    case KEY_4: return 3;
+    case KEY_5: return 4;
+    case KEY_6: return 5;
+    case KEY_7: return 6;
+    default:    return -1;
+    }
+}
+
+/* Dark-mode preset picker popup for oxk in Formula #9/10 (oxidation number).
+   Returns 1 if oxk_buf was updated, 0 if cancelled. */
+static int elem_popup_run(char *oxk_buf)
+{
+    int sel = 0;
+
+    for (;;) {
+        const int px0 = 18, py0 = 18, px1 = 378, py1 = 196;
+        r_draw_box(px0, py0, px1, py1, COL_BG_BAR, COL_CYAN);
+
+        /* Teal header bar */
+        drect(px0 + 1, py0 + 1, px1 - 1, py0 + 22, COL_HDR_TEAL);
+        drect(px0 + 1, py0 + 22, px1 - 1, py0 + 22, COL_HDR_BORDER);
+        r_draw_ascii(px0 + 8, py0 + 3, "oxk", COL_GOLD);
+        const char *ptitle = "عناصر شائعة (أعداد التأكسد)";
+        r_draw_text_box(px0 + 44, px1 - 8, py0 + 2,
+                        ptitle, strlen(ptitle), COL_TEXT, py0, py0 + 22, 2);
+
+        /* All 7 element presets visible cleanly */
+        for (int i = 0; i < ELEM_PRESET_COUNT; i++) {
+            int ry = py0 + 26 + i * 21;
+            int active = (i == sel);
+            if (active) {
+                drect(px0 + 4, ry, px1 - 4, ry + 18, COL_SEL_GREEN);
+                drect(px0 + 4, ry, px0 + 6, ry + 18, COL_SEL_BORDER);
+            }
+
+            r_draw_ascii(px0 + 12, ry + 1, ELEM_PRESETS[i].sym_ltr,
+                         active ? COL_TEXT : COL_CYAN);
+
+            int vw = r_measure_ascii(ELEM_PRESETS[i].disp_val);
+            r_draw_ascii(px1 - 12 - vw, ry + 1, ELEM_PRESETS[i].disp_val,
+                         active ? COL_GOLD : COL_RES_TEXT);
+
+            r_draw_text_box(px0 + 118, px1 - 48, ry + 1,
+                            ELEM_PRESETS[i].ar_desc, strlen(ELEM_PRESETS[i].ar_desc),
+                            active ? COL_TEXT : COL_TEXT_DIM, ry, ry + 19, 2);
+        }
+
+        r_draw_fkeybar("", "", "", "", "Cancel", "Select");
+        dupdate();
+
+        key_event_t ev = getkey_opt(GETKEY_DEFAULT | GETKEY_REP_ARROWS, NULL);
+        if (ev.type != KEYEV_DOWN && ev.type != KEYEV_HOLD) continue;
+
+        if (ev.key == KEY_EXIT || ev.key == KEY_F4 || ev.key == KEY_F5) {
+            return 0;
+        }
+        if (ev.key == KEY_UP) {
+            sel = (sel + ELEM_PRESET_COUNT - 1) % ELEM_PRESET_COUNT;
+            continue;
+        }
+        if (ev.key == KEY_DOWN) {
+            sel = (sel + 1) % ELEM_PRESET_COUNT;
+            continue;
+        }
+
+        int d_idx = key_to_elem_idx(ev.key);
+        if (d_idx >= 0) {
+            sel = d_idx;
+            strncpy(oxk_buf, ELEM_PRESETS[sel].fill_val, MAX_INPUT_LEN - 1);
+            oxk_buf[MAX_INPUT_LEN - 1] = '\0';
+            return 1;
+        }
+        if (ev.key == KEY_EXE || ev.key == KEY_F6) {
+            strncpy(oxk_buf, ELEM_PRESETS[sel].fill_val, MAX_INPUT_LEN - 1);
+            oxk_buf[MAX_INPUT_LEN - 1] = '\0';
+            return 1;
+        }
+    }
+}
+
 static void solver_draw(const solver_t *s, const formula_t *f)
 {
     r_clear();
@@ -270,7 +377,7 @@ static void solver_draw(const solver_t *s, const formula_t *f)
         r_draw_ascii((SCREEN_W - hw) / 2, res_top + (is_5 ? 24 : 28), hint2, COL_CYAN);
     }
 
-    r_draw_fkeybar("Clr", "(-)", "E", "", "Menu", "SOLVE");
+    r_draw_fkeybar("Clr", "(-)", "E", (f->id == FID_OXIDATION) ? "Elem" : "", "Menu", "SOLVE");
     dupdate();
 }
 
@@ -343,6 +450,14 @@ static void solver_run(const formula_t *f)
         case KEY_F3:
             field_append_char(cur, 'E');
             g_solver.state = RES_NONE;
+            break;
+
+        case KEY_F4:
+            if (f->id == FID_OXIDATION) {
+                if (elem_popup_run(g_solver.inputs[OX_VAR_OXK])) {
+                    g_solver.state = RES_NONE;
+                }
+            }
             break;
 
         case KEY_F6:
