@@ -3,6 +3,7 @@
 #include "formulas.h"
 #include "numfmt.h"
 #include "render.h"
+#include "units.h"
 #include <gint/display.h>
 #include <gint/keyboard.h>
 #include <stdio.h>
@@ -58,7 +59,7 @@ static const formula_en_t FORMULAS_EN[FORMULA_COUNT] = {
     { "Ch1", "Mass Percent",  { "Mass %",   "Solute m1", "Solvent m2", "",         "" } },
     { "Ch1", "Mole Fraction", { "Mole Frac","Solute n1", "Solvent n2", "",         "" } },
     { "Ch1", "Molarity",      { "Molarity", "Mass m",    "Molar MM",   "Vol. V",   "" } },
-    { "Ch1", "Dilution Eq.",  { "Conc. M1", "Vol. V1",   "Conc. M2",   "Vol. V2",  "" } },
+    { "Ch1", "Dilution Law",  { "Conc. M1", "Vol. V1",   "Conc. M2",   "Vol. V2",  "" } },
     { "Ch1", "Molality",      { "Molality", "Solute m",  "Molar MM",   "Solvent",  "" } },
     { "Ch1", "Henry's Law",   { "Solub. S1","Press. P1", "Solub. S2",  "Press. P2","" } },
     { "Ch2", "pH Value",      { "pH",       "[H+] Conc.","",           "",         "" } },
@@ -109,6 +110,32 @@ static char g_top_ar[96];
 static char g_ans_line[80];
 static char g_ml_val[32];
 static char g_menu_lbl[96];
+static char g_uc_in[MAX_INPUT_LEN];
+static char g_uc_out[32];
+static char g_uc_line[80];
+
+static void set_cstr(char *dst, size_t dst_sz, const char *src)
+{
+    if (!dst || dst_sz == 0) return;
+    if (!src) { dst[0] = '\0'; return; }
+    size_t i = 0;
+    while (src[i] != '\0' && i + 1 < dst_sz) {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+static void cat_cstr(char *dst, size_t dst_sz, const char *src)
+{
+    if (!dst || dst_sz == 0 || !src) return;
+    size_t n = strlen(dst);
+    size_t i = 0;
+    while (src[i] != '\0' && n + 1 < dst_sz) {
+        dst[n++] = src[i++];
+    }
+    dst[n] = '\0';
+}
 
 static void field_toggle_sign(char *buf)
 {
@@ -212,7 +239,7 @@ static void solver_compute(solver_t *s, const formula_t *f)
     if (rc == SOLVE_ERR_LOG) {
         s->state = RES_ERR;
         snprintf(s->res_msg, sizeof(s->res_msg),
-                 app_is_arabic() ? "خطأ رياضي: log لعدد <= 0" : "Math error: log of <= 0");
+                 app_is_arabic() ? "خطأ رياضي: log لعدد سالب أو صفر" : "Math error: log of <= 0");
         return;
     }
     if (rc != SOLVE_OK) {
@@ -246,6 +273,238 @@ static void solver_compute(solver_t *s, const formula_t *f)
 
     s->solved_var = unknown;
     s->state = RES_OK;
+}
+
+static int key_to_unit_idx(int key)
+{
+    switch (key) {
+    case KEY_1: return 0;
+    case KEY_2: return 1;
+    case KEY_3: return 2;
+    case KEY_4: return 3;
+    case KEY_5: return 4;
+    default:    return -1;
+    }
+}
+
+/* Inline dark-mode Chemistry unit converter popup triggered by F5 on a populated field.
+   Returns 1 if field_buf was updated, 0 if cancelled or invalid. */
+static int unit_popup_run(char *field_buf)
+{
+    double cur_val = 0.0;
+    if (!parse_double(field_buf, &cur_val)) return 0;
+
+    int sel = 0;
+    int dir = app_is_arabic() ? 2 : 1;
+
+    for (;;) {
+        const int px0 = 18, py0 = 22, px1 = 378, py1 = 194;
+        r_draw_box(px0, py0, px1, py1, COL_BG_BAR, COL_CYAN);
+
+        /* Teal header bar with live preview */
+        drect(px0 + 1, py0 + 1, px1 - 1, py0 + 23, COL_HDR_TEAL);
+        drect(px0 + 1, py0 + 23, px1 - 1, py0 + 23, COL_HDR_BORDER);
+
+        double prev = 0.0;
+        if (chem_unit_convert(sel, cur_val, &prev)) {
+            format_double(prev, g_uc_out, sizeof(g_uc_out));
+        } else {
+            set_cstr(g_uc_out, sizeof(g_uc_out), "ERR");
+        }
+        set_cstr(g_uc_line, sizeof(g_uc_line), field_buf);
+        cat_cstr(g_uc_line, sizeof(g_uc_line), " -> ");
+        cat_cstr(g_uc_line, sizeof(g_uc_line), g_uc_out);
+        r_draw_ascii(px0 + 8, py0 + 4, g_uc_line, COL_RES_TEXT);
+
+        const char *ptitle = app_is_arabic() ? "محوّل الوحدات" : "Unit Converter";
+        r_draw_text_box(px0 + 195, px1 - 8, py0 + 3,
+                        ptitle, strlen(ptitle), COL_TEXT, py0, py0 + 23, dir);
+
+        /* All 5 chemistry conversions visible cleanly */
+        for (int i = 0; i < CHEM_UNIT_COUNT; i++) {
+            int ry = py0 + 28 + i * 26;
+            int active = (i == sel);
+            if (active) {
+                drect(px0 + 4, ry, px1 - 4, ry + 22, COL_SEL_GREEN);
+                drect(px0 + 4, ry, px0 + 6, ry + 22, COL_SEL_BORDER);
+            }
+            r_draw_ascii(px0 + 12, ry + 3, CHEM_UNITS[i].label,
+                         active ? COL_TEXT : COL_CYAN);
+
+            int fw = r_measure_ascii(CHEM_UNITS[i].factor_txt);
+            r_draw_ascii(px1 - 12 - fw, ry + 3, CHEM_UNITS[i].factor_txt,
+                         active ? COL_GOLD : COL_RES_TEXT);
+
+            const char *desc = app_is_arabic() ? CHEM_UNITS[i].ar_desc : CHEM_UNITS[i].en_desc;
+            r_draw_text_box(px0 + 114, px1 - 68, ry + 2,
+                            desc, strlen(desc),
+                            active ? COL_TEXT : COL_TEXT_DIM, ry, ry + 22, dir);
+        }
+
+        r_draw_fkeybar("", "", "", "", "Cancel", "Apply");
+        dupdate();
+
+        key_event_t ev;
+        int grc = app_getkey(&ev);
+        if (grc < 0) return 0;
+        if (grc == 0) continue;
+
+        if (ev.key == KEY_EXIT || ev.key == KEY_F5) {
+            return 0;
+        }
+        if (ev.key == KEY_UP) {
+            sel = (sel + CHEM_UNIT_COUNT - 1) % CHEM_UNIT_COUNT;
+            continue;
+        }
+        if (ev.key == KEY_DOWN) {
+            sel = (sel + 1) % CHEM_UNIT_COUNT;
+            continue;
+        }
+
+        int d_idx = key_to_unit_idx(ev.key);
+        if (d_idx >= 0) {
+            sel = d_idx;
+            if (chem_unit_convert_str(sel, field_buf, g_uc_out, sizeof(g_uc_out))) {
+                set_cstr(field_buf, MAX_INPUT_LEN, g_uc_out);
+                return 1;
+            }
+            return 0;
+        }
+        if (ev.key == KEY_EXE || ev.key == KEY_F6) {
+            if (chem_unit_convert_str(sel, field_buf, g_uc_out, sizeof(g_uc_out))) {
+                set_cstr(field_buf, MAX_INPUT_LEN, g_uc_out);
+                return 1;
+            }
+            return 0;
+        }
+    }
+}
+
+/* Standalone Chemistry Unit Converter (triggered by F5 from menu or empty field). */
+static void unit_standalone_run(void)
+{
+    g_uc_in[0] = '\0';
+    int sel = 0;
+
+    for (;;) {
+        int dir = app_is_arabic() ? 2 : 1;
+        r_clear();
+        r_draw_header(app_is_arabic() ? "محوّل الوحدات السريع" : "Chem Unit Converter", "UNITS");
+
+        /* Input bar */
+        r_draw_box(8, 26, 232, 47, COL_INPUT_ACT, COL_INPUT_FOCUS);
+        if (g_uc_in[0] == '\0') {
+            r_draw_ascii(14, 29, "?", COL_GOLD);
+        } else {
+            int cx = r_draw_ascii(14, 29, g_uc_in, COL_TEXT);
+            if (cx < 224) drect(cx + 1, 30, cx + 2, 43, COL_CYAN);
+        }
+        const char *in_lbl = app_is_arabic() ? "القيمة المدخلة" : "Input Value";
+        r_draw_text_box(240, SCREEN_W - 8, 29,
+                        in_lbl, strlen(in_lbl), COL_TEXT, 24, 49, dir);
+
+        /* All 5 conversions visible cleanly */
+        const int list_top = 52;
+        const int row_h = 21;
+        for (int i = 0; i < CHEM_UNIT_COUNT; i++) {
+            int y = list_top + i * row_h;
+            int active = (i == sel);
+            if (active) {
+                drect(6, y, SCREEN_W - 6, y + row_h - 2, COL_SEL_GREEN);
+                drect(6, y, 8, y + row_h - 2, COL_SEL_BORDER);
+            }
+            r_draw_ascii(14, y + 2, CHEM_UNITS[i].label,
+                         active ? COL_TEXT : COL_CYAN);
+
+            int fw = r_measure_ascii(CHEM_UNITS[i].factor_txt);
+            r_draw_ascii(SCREEN_W - 14 - fw, y + 2, CHEM_UNITS[i].factor_txt,
+                         active ? COL_GOLD : COL_RES_TEXT);
+
+            const char *desc = app_is_arabic() ? CHEM_UNITS[i].ar_desc : CHEM_UNITS[i].en_desc;
+            r_draw_text_box(122, SCREEN_W - 72, y + 1,
+                            desc, strlen(desc),
+                            active ? COL_TEXT : COL_TEXT_DIM, y, y + row_h, dir);
+        }
+
+        /* Live green result box */
+        if (chem_unit_convert_str(sel, g_uc_in, g_uc_out, sizeof(g_uc_out))) {
+            r_draw_box(8, 162, SCREEN_W - 8, 201, COL_RES_BG, COL_RES_BORDER);
+            set_cstr(g_uc_line, sizeof(g_uc_line), g_uc_in);
+            cat_cstr(g_uc_line, sizeof(g_uc_line), " ");
+            cat_cstr(g_uc_line, sizeof(g_uc_line), CHEM_UNITS[sel].from_u);
+            cat_cstr(g_uc_line, sizeof(g_uc_line), " = ");
+            cat_cstr(g_uc_line, sizeof(g_uc_line), g_uc_out);
+            cat_cstr(g_uc_line, sizeof(g_uc_line), " ");
+            cat_cstr(g_uc_line, sizeof(g_uc_line), CHEM_UNITS[sel].to_u);
+            int lw = r_measure_ascii(g_uc_line);
+            int lx = (SCREEN_W - lw) / 2;
+            if (lx < 14) lx = 14;
+            r_draw_ascii(lx, 174, g_uc_line, COL_RES_TEXT);
+        } else {
+            r_draw_box(8, 162, SCREEN_W - 8, 201, COL_BG_BAR, COL_BORDER);
+            const char *hint = app_is_arabic()
+                ? "أدخل رقماً للتحويل الفوري — UP/DOWN للاختيار"
+                : "Type value to convert - Up/Down to select";
+            r_draw_text_box(14, SCREEN_W - 14, 173,
+                            hint, strlen(hint), COL_TEXT_DIM, 162, 201, dir);
+        }
+
+        r_draw_fkeybar("Clr", "(-)", "E", "", "Back", "Copy");
+        dupdate();
+
+        key_event_t ev;
+        int grc = app_getkey(&ev);
+        if (grc < 0) return;
+        if (grc == 0) continue;
+
+        size_t len = strlen(g_uc_in);
+        switch (ev.key) {
+        case KEY_EXIT:
+        case KEY_F5:
+            return;
+        case KEY_UP:
+            sel = (sel + CHEM_UNIT_COUNT - 1) % CHEM_UNIT_COUNT;
+            break;
+        case KEY_DOWN:
+            sel = (sel + 1) % CHEM_UNIT_COUNT;
+            break;
+        case KEY_F1:
+        case KEY_ACON:
+            g_uc_in[0] = '\0';
+            break;
+        case KEY_DEL:
+            if (len > 0) g_uc_in[len - 1] = '\0';
+            break;
+        case KEY_0: field_append_char(g_uc_in, '0'); break;
+        case KEY_1: field_append_char(g_uc_in, '1'); break;
+        case KEY_2: field_append_char(g_uc_in, '2'); break;
+        case KEY_3: field_append_char(g_uc_in, '3'); break;
+        case KEY_4: field_append_char(g_uc_in, '4'); break;
+        case KEY_5: field_append_char(g_uc_in, '5'); break;
+        case KEY_6: field_append_char(g_uc_in, '6'); break;
+        case KEY_7: field_append_char(g_uc_in, '7'); break;
+        case KEY_8: field_append_char(g_uc_in, '8'); break;
+        case KEY_9: field_append_char(g_uc_in, '9'); break;
+        case KEY_DOT: field_append_char(g_uc_in, '.'); break;
+        case KEY_NEG:
+        case KEY_SUB:
+        case KEY_F2:
+            field_toggle_sign(g_uc_in);
+            break;
+        case KEY_EXP:
+        case KEY_F3:
+            field_append_char(g_uc_in, 'E');
+            break;
+        case KEY_F6:
+        case KEY_EXE:
+            if (chem_unit_convert_str(sel, g_uc_in, g_uc_out, sizeof(g_uc_out))) {
+                set_cstr(g_uc_in, sizeof(g_uc_in), g_uc_out);
+            }
+            break;
+        default:
+            break;
+        }
+    }
 }
 
 static int key_to_elem_idx(int key)
@@ -456,17 +715,26 @@ static void solver_draw(const solver_t *s, const formula_t *f)
                         COL_ERR_TEXT, res_top, RES_BOTTOM, dir);
     } else {
         r_draw_box(8, res_top, SCREEN_W - 8, RES_BOTTOM, COL_BG_BAR, COL_BORDER);
-        const char *hint1 = app_is_arabic()
-            ? "اترك متغيراً واحداً (?) ثم اضغط F6 أو EXE"
-            : "Leave 1 field (?) blank, then press F6 or EXE";
-        const char *hint2 = "EXP/F3: E   (-)/F2: -   F1: Clear All";
+        const char *hint1;
+        const char *hint2;
+        if (f->id == 5) {
+            hint1 = app_is_arabic()
+                ? "تناسب طردي مباشر: اضرب الذائبية في مضاعف الضغط"
+                : "Direct proportion: multiply S by same P factor";
+            hint2 = "F5: Units   F6/EXE: SOLVE   F1: Clear";
+        } else {
+            hint1 = app_is_arabic()
+                ? "اترك متغيراً واحداً (?) ثم اضغط F6 أو EXE"
+                : "Leave 1 field (?) blank, then press F6 or EXE";
+            hint2 = "F5:Units  EXP/F3:E  (-)/F2:-  F1:Clr";
+        }
         r_draw_text_box(14, SCREEN_W - 14, res_top + (is_5 ? 5 : 7),
                         hint1, strlen(hint1), COL_TEXT_DIM, res_top, RES_BOTTOM, dir);
         int hw = r_measure_ascii(hint2);
         r_draw_ascii((SCREEN_W - hw) / 2, res_top + (is_5 ? 24 : 28), hint2, COL_CYAN);
     }
 
-    r_draw_fkeybar("Clr", "(-)", "E", (f->id == FID_OXIDATION) ? "Elem" : "", "Menu", "SOLVE");
+    r_draw_fkeybar("Clr", "(-)", "E", (f->id == FID_OXIDATION) ? "Elem" : "Menu", "Units", "SOLVE");
     dupdate();
 }
 
@@ -488,7 +756,6 @@ static void solver_run(const formula_t *f)
 
         switch (ev.key) {
         case KEY_EXIT:
-        case KEY_F5:
             return;
 
         case KEY_UP:
@@ -549,7 +816,20 @@ static void solver_run(const formula_t *f)
                     g_solver.state = RES_NONE;
                 }
                 if (app_reset_requested()) return;
+            } else {
+                return;
             }
+            break;
+
+        case KEY_F5:
+            if (cur[0] != '\0') {
+                if (unit_popup_run(cur)) {
+                    g_solver.state = RES_NONE;
+                }
+            } else {
+                unit_standalone_run();
+            }
+            if (app_reset_requested()) return;
             break;
 
         case KEY_F6:
@@ -603,7 +883,7 @@ static void menu_draw(int sel)
                         is_sel ? COL_RES_TEXT : COL_TEXT, MENU_TOP, MENU_BOTTOM, dir);
     }
 
-    r_draw_fkeybar("Top", "End", "", "", "", "Open");
+    r_draw_fkeybar("Top", "End", "", "", "Units", "Open");
     dupdate();
 }
 
@@ -633,6 +913,9 @@ int main(void)
                 sel = 0;
             } else if (ev.key == KEY_F2) {
                 sel = FORMULA_COUNT - 1;
+            } else if (ev.key == KEY_F5) {
+                unit_standalone_run();
+                if (app_reset_requested()) break;
             } else if (ev.key == KEY_EXE || ev.key == KEY_F6) {
                 solver_run(&FORMULAS[sel]);
                 if (app_reset_requested()) break;

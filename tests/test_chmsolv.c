@@ -1,8 +1,9 @@
 /* Standalone C unit tests for CHMSOLV Chemistry 3 formulas & SH-4A-safe formatter.
  * Compile & run:
- *   gcc -std=c11 -Wall -Wextra -Werror -Wstack-usage=512 -Isrc tests/test_chmsolv.c src/formulas.c src/numfmt.c -lm -o /tmp/test_chmsolv && /tmp/test_chmsolv
+ *   gcc -std=c11 -Wall -Wextra -Werror -Wstack-usage=512 -Isrc tests/test_chmsolv.c src/formulas.c src/units.c src/numfmt.c -lm -o /tmp/test_chmsolv && /tmp/test_chmsolv
  */
 #include "formulas.h"
+#include "units.h"
 #include "numfmt.h"
 #include <math.h>
 #include <stdio.h>
@@ -148,8 +149,51 @@ int main(void)
         check_err("log_H_neg",     formula_solve(6, hneg, 0, &ans), SOLVE_ERR_LOG);
     }
 
+    /* 4. Chemistry unit converter tests (all 5 conversions + guards + e2e) */
+    {
+        char out[32];
+        double num = 0.0;
+
+        if (!chem_unit_convert_str(0, "250", out, sizeof(out))) { printf("FAIL [u_mL_L]\n"); failures++; }
+        else check_str("u_mL_L", out, "0.25");
+
+        if (!chem_unit_convert_str(1, "1.5", out, sizeof(out))) { printf("FAIL [u_L_mL]\n"); failures++; }
+        else check_str("u_L_mL", out, "1500");
+
+        if (!chem_unit_convert_str(2, "500", out, sizeof(out))) { printf("FAIL [u_g_kg]\n"); failures++; }
+        else check_str("u_g_kg", out, "0.5");
+
+        if (!chem_unit_convert_str(3, "2.5", out, sizeof(out))) { printf("FAIL [u_kg_g]\n"); failures++; }
+        else check_str("u_kg_g", out, "2500");
+
+        if (!chem_unit_convert_str(4, "25", out, sizeof(out))) { printf("FAIL [u_C_K_25]\n"); failures++; }
+        else check_str("u_C_K_25", out, "298");
+
+        if (!chem_unit_convert_str(4, "0", out, sizeof(out))) { printf("FAIL [u_C_K_0]\n"); failures++; }
+        else check_str("u_C_K_0", out, "273");
+
+        if (!chem_unit_convert_str(4, "-10", out, sizeof(out))) { printf("FAIL [u_C_K_neg]\n"); failures++; }
+        else check_str("u_C_K_neg", out, "263");
+
+        /* Invalid id / input guards */
+        if (chem_unit_convert(-1, 1.0, &num) != 0) { printf("FAIL [u_bad_id_neg]\n"); failures++; }
+        if (chem_unit_convert(CHEM_UNIT_COUNT, 1.0, &num) != 0) { printf("FAIL [u_bad_id_hi]\n"); failures++; }
+        if (chem_unit_convert_str(0, "", out, sizeof(out)) != 0) { printf("FAIL [u_empty]\n"); failures++; }
+        if (chem_unit_convert_str(0, "abc", out, sizeof(out)) != 0) { printf("FAIL [u_abc]\n"); failures++; }
+
+        /* End-to-end: 500 mL -> 0.5 L fed into Dilution Law M1=2, M2=0.3, V2=0.5 -> V1=0.075 L -> 75 mL */
+        char v2_buf[32];
+        if (!chem_unit_convert_str(0, "500", v2_buf, sizeof(v2_buf))) { printf("FAIL [u_e2e_v2]\n"); failures++; }
+        else {
+            double v1_e2e = solve_exam("u_e2e_dil", 3, 1, "2", NULL, "0.3", v2_buf, NULL, "0.075", 0.075, 1e-9);
+            format_double(v1_e2e, out, sizeof(out));
+            if (!chem_unit_convert_str(1, out, out, sizeof(out))) { printf("FAIL [u_e2e_ml]\n"); failures++; }
+            else check_str("u_e2e_ml", out, "75");
+        }
+    }
+
     if (failures == 0) {
-        printf("ALL CHMSOLV TESTS PASSED (%d round-trips + 10 exam cases + classifications + guards)\n",
+        printf("ALL CHMSOLV TESTS PASSED (%d round-trips + 10 exam cases + 5 unit convs + classifications + guards)\n",
                total_cases);
         return 0;
     }

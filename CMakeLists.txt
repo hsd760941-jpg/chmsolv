@@ -12,6 +12,7 @@ set(SOURCES
     src/arabic.c
     src/render.c
     src/numfmt.c
+    src/units.c
     src/formulas.c
     src/calc_launcher.c
 )
